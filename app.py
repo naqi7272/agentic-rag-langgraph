@@ -27,7 +27,7 @@ import streamlit as st
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.prompts import PromptTemplate
 from langchain_core.tools.retriever import create_retriever_tool
 from langchain_community.document_loaders import WebBaseLoader
@@ -139,6 +139,17 @@ RAG_PROMPT = PromptTemplate.from_template(
     "Question: {question}\n\nContext:\n{context}\n\nAnswer:"
 )
 
+ROUTER_PROMPT = (
+    "You are a research assistant with one tool, retrieve_blog_posts, which searches a knowledge base "
+    "of Lilian Weng's articles on LLM-powered autonomous agents (planning, task decomposition, memory, "
+    "tool use, reflection, ReAct) and on prompt engineering (zero-shot and few-shot prompting, "
+    "chain-of-thought, self-consistency, instruction prompting, and related techniques). "
+    "For ANY question about AI agents, LLMs, memory, planning, tool use, or prompting, you MUST call "
+    "retrieve_blog_posts first and must not answer from your own knowledge. "
+    "Only for greetings, small talk, or questions clearly unrelated to these topics, answer directly in "
+    "one or two sentences without calling the tool."
+)
+
 REWRITE_PROMPT = (
     "Look at the input and reason about the underlying semantic intent.\n"
     "Initial question: {question}\n"
@@ -165,7 +176,7 @@ def build_graph(_retriever, api_key: str, model: str):
             # Coming back from the rewriter: answer the rewritten question directly.
             response = llm.invoke(messages[-1].content)
         else:
-            response = llm.bind_tools(tools).invoke(messages)
+            response = llm.bind_tools(tools).invoke([SystemMessage(content=ROUTER_PROMPT), *messages])
         return {"messages": [response]}
 
     def grade_documents(state: AgentState) -> Literal["generator", "rewriter"]:
@@ -305,18 +316,19 @@ with chat_tab:
         if col.button(q, width="stretch"):
             clicked = q
 
+    chat_box = st.container()  # keeps all messages above the input box
     for turn in st.session_state.history:
-        with st.chat_message("user"):
+        with chat_box.chat_message("user"):
             st.markdown(turn["question"])
-        with st.chat_message("assistant"):
+        with chat_box.chat_message("assistant"):
             st.markdown(turn["answer"])
             show_steps(turn["steps"])
 
     question = st.chat_input("Ask about LLM agents or prompt engineering...") or clicked
     if question:
-        with st.chat_message("user"):
+        with chat_box.chat_message("user"):
             st.markdown(question)
-        with st.chat_message("assistant"):
+        with chat_box.chat_message("assistant"):
             with st.spinner("Agent is thinking..."):
                 try:
                     answer, steps = run_agent(graph, question)

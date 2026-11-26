@@ -23,6 +23,7 @@ os.environ.setdefault("USER_AGENT", "agentic-rag-demo/1.0")
 
 from typing import Annotated, Literal, Sequence, TypedDict
 
+import re
 import uuid
 
 import bs4
@@ -163,6 +164,12 @@ ROUTER_PROMPT = (
     "one or two sentences without calling the tool."
 )
 
+FALLBACK_PROMPT = (
+    "The knowledge base did not contain relevant information for this question. "
+    "Answer from general knowledge in at most four sentences, with no tables, statistics or citations. "
+    "Begin with exactly: 'This isn't covered in the knowledge base, so here is a general answer:'"
+)
+
 REWRITE_PROMPT = (
     "Look at the input and reason about the underlying semantic intent.\n"
     "Initial question: {question}\n"
@@ -186,8 +193,9 @@ def build_graph(_retriever, api_key: str, model: str):
     def ai_assistant(state: AgentState):
         messages = state["messages"]
         if len(messages) > 1:
-            # Coming back from the rewriter: answer the rewritten question directly.
-            response = llm.invoke(messages[-1].content)
+            # Coming back from the rewriter: the knowledge base had nothing relevant,
+            # so give a short, clearly labelled general answer.
+            response = llm.invoke([SystemMessage(content=FALLBACK_PROMPT), HumanMessage(content=messages[-1].content)])
         else:
             response = llm.bind_tools(tools).invoke([SystemMessage(content=ROUTER_PROMPT), *messages])
         return {"messages": [response]}
@@ -202,8 +210,9 @@ def build_graph(_retriever, api_key: str, model: str):
         except Exception:
             # Some models occasionally emit a malformed structured-output call.
             # Fall back to a plain one-word reply.
-            reply = (GRADER_PROMPT | llm).invoke(inputs).content.strip().lower()
-            score = "yes" if reply.startswith("yes") else "no"
+            reply = (GRADER_PROMPT | llm).invoke(inputs).content.lower()
+            words = re.findall(r"\b(yes|no)\b", reply)
+            score = words[0] if words else "no"
         return "generator" if score == "yes" else "rewriter"
 
     def generate(state: AgentState):

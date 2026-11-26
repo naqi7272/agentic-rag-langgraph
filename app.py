@@ -142,7 +142,7 @@ GRADER_PROMPT = PromptTemplate.from_template(
     "Retrieved text:\n{context}\n\nQuestion: {question}\n"
     "Answer 'yes' only if the text contains real explanatory content that helps answer the question. "
     "Answer 'no' if it only mentions the topic by name, or consists of page titles, menus, "
-    "tables of contents, dates, or footers."
+    "tables of contents, dates, or footers. Reply with only the word yes or no."
 )
 
 RAG_PROMPT = PromptTemplate.from_template(
@@ -196,10 +196,15 @@ def build_graph(_retriever, api_key: str, model: str):
         messages = state["messages"]
         question = messages[0].content
         docs = messages[-1].content
-        result = (GRADER_PROMPT | llm.with_structured_output(Grade)).invoke(
-            {"question": question, "context": docs}
-        )
-        return "generator" if result.binary_score == "yes" else "rewriter"
+        inputs = {"question": question, "context": docs}
+        try:
+            score = (GRADER_PROMPT | llm.with_structured_output(Grade)).invoke(inputs).binary_score
+        except Exception:
+            # Some models occasionally emit a malformed structured-output call.
+            # Fall back to a plain one-word reply.
+            reply = (GRADER_PROMPT | llm).invoke(inputs).content.strip().lower()
+            score = "yes" if reply.startswith("yes") else "no"
+        return "generator" if score == "yes" else "rewriter"
 
     def generate(state: AgentState):
         messages = state["messages"]
@@ -282,7 +287,7 @@ def run_agent(graph, question: str):
 
 
 def show_steps(steps):
-    with st.expander(f"Agent trace ({len(steps)} steps)"):
+    with st.expander(f"Agent trace ({len(steps)} step{'' if len(steps) == 1 else 's'})"):
         for i, (node, detail) in enumerate(steps, 1):
             st.markdown(f"**{i}. {node}**")
             st.markdown(detail)

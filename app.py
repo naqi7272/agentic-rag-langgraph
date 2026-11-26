@@ -23,6 +23,9 @@ os.environ.setdefault("USER_AGENT", "agentic-rag-demo/1.0")
 
 from typing import Annotated, Literal, Sequence, TypedDict
 
+import uuid
+
+import bs4
 import streamlit as st
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
@@ -105,13 +108,21 @@ with st.sidebar:
 # --------------------------------------------------------------------------
 @st.cache_resource(show_spinner="Loading pages and building the vector store (first run only)...")
 def build_retriever(urls: tuple):
+    # Keep only the article title and body; skip menus, table of contents and footers.
+    article_only = bs4.SoupStrainer(class_=("post-title", "post-content"))
     docs = []
     for url in urls:
-        docs.extend(WebBaseLoader(url).load())
+        page = WebBaseLoader(url, bs_kwargs={"parse_only": article_only}).load()
+        if sum(len(d.page_content.strip()) for d in page) < 500:
+            page = WebBaseLoader(url).load()  # not a blog-style page: fall back to the full page
+        docs.extend(page)
     splitter = RecursiveCharacterTextSplitter.from_tiktoken_encoder(chunk_size=300, chunk_overlap=30)
     splits = splitter.split_documents(docs)
     embeddings = FastEmbedEmbeddings(model_name="BAAI/bge-small-en-v1.5")
-    store = Chroma.from_documents(documents=splits, embedding=embeddings, collection_name="agentic-rag")
+    # A fresh collection name on every build, so a rebuild never adds duplicate chunks.
+    store = Chroma.from_documents(
+        documents=splits, embedding=embeddings, collection_name=f"agentic-rag-{uuid.uuid4().hex[:8]}"
+    )
     return store.as_retriever(search_kwargs={"k": 4}), len(splits)
 
 
@@ -127,9 +138,11 @@ class Grade(BaseModel):
 
 
 GRADER_PROMPT = PromptTemplate.from_template(
-    "You are a grader deciding if a retrieved document is relevant to a user's question.\n"
-    "Document:\n{context}\n\nQuestion: {question}\n"
-    "If the document contains information related to the question, answer 'yes', otherwise 'no'."
+    "You are grading whether retrieved text can help answer a user's question.\n"
+    "Retrieved text:\n{context}\n\nQuestion: {question}\n"
+    "Answer 'yes' only if the text contains real explanatory content that helps answer the question. "
+    "Answer 'no' if it only mentions the topic by name, or consists of page titles, menus, "
+    "tables of contents, dates, or footers."
 )
 
 RAG_PROMPT = PromptTemplate.from_template(

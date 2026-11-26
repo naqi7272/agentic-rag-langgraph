@@ -75,7 +75,7 @@ with st.sidebar:
     groq_key = st.text_input("Groq API key", value=get_secret("GROQ_API_KEY"), type="password")
     model_name = st.text_input(
         "Groq model",
-        value="llama-3.3-70b-versatile",
+        value="openai/gpt-oss-120b",
         help="Any current tool-calling model from console.groq.com/docs/models",
     )
     urls_text = st.text_area("Knowledge base URLs (one per line)", value="\n".join(DEFAULT_URLS), height=110)
